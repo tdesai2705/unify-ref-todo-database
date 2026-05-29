@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: todo-postgres
+    environment:
+      POSTGRES_USER: todouser
+      POSTGRES_PASSWORD: todopass
+      POSTGRES_DB: todos
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./schemas:/docker-entrypoint-initdb.d/schemas
+      - ./seed_data:/docker-entrypoint-initdb.d/seed_data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U todouser -d todos"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Database initialization container
+  db-init:
+    image: postgres:15-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: todos
+      DB_USER: todouser
+      DB_PASSWORD: todopass
+      LOAD_SEED_DATA: "true"
+    volumes:
+      - ./schemas:/schemas
+      - ./seed_data:/seed_data
+      - ./migrations:/migrations
+    command: /migrations/init_db.sh
+
+volumes:
+  postgres_data:
+    driver: local
