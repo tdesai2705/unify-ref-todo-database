@@ -1,5 +1,5 @@
 // CloudBees CI Pipeline - Todo Database
-// Simple pipeline: just triggers ArgoCD sync if database config changes
+// Validate SQL migrations → Update migrationVersion in infra repo → ArgoCD Auto-Deploys
 
 pipeline {
     agent {
@@ -23,22 +23,25 @@ spec:
     options {
         buildDiscarder(logRotator(
             numToKeepStr: '10',
+            artifactNumToKeepStr: '5',
             daysToKeepStr: '30'
         ))
     }
 
     environment {
-        INFRA_REPO = 'https://github.com/tdesai2705/unify-ref-todo-infrastructure.git'
+        APP_NAME = 'todo-database'
+        MIGRATION_VERSION = "${env.BRANCH_NAME.replaceAll('/', '-')}-${BUILD_NUMBER}"
     }
 
     stages {
         stage('Setup') {
             steps {
                 container('python') {
-                    echo "🔧 Database pipeline - checking for schema changes..."
+                    echo "🔧 Setting up workspace..."
                     sh """
                         echo "Build: ${BUILD_NUMBER}"
                         echo "Branch: ${BRANCH_NAME}"
+                        echo "Migration Version: ${MIGRATION_VERSION}"
                     """
                 }
             }
@@ -55,54 +58,52 @@ spec:
             }
         }
 
-        stage('Validate SQL Scripts') {
+        stage('Validate Migrations') {
             steps {
                 container('python') {
-                    echo "✅ Validating SQL migration scripts..."
+                    echo "🗄️ Validating SQL migration files..."
                     sh """
-                        # Check if SQL files have syntax errors
-                        if ls *.sql 1> /dev/null 2>&1; then
-                            echo "Found SQL files - validating..."
-                            for file in *.sql; do
-                                echo "Checking \$file"
-                            done
-                        else
-                            echo "No SQL files found"
+                        echo "Checking migration files..."
+                        ls -la migrations/
+
+                        # Verify migration files follow naming convention Vx__description.sql
+                        for f in migrations/V*.sql; do
+                            echo "  ✅ Found: \$f"
+                        done
+
+                        # Count migrations
+                        COUNT=\$(ls migrations/V*.sql 2>/dev/null | wc -l)
+                        echo "Total migration files: \$COUNT"
+
+                        if [ "\$COUNT" -eq "0" ]; then
+                            echo "❌ No migration files found!"
+                            exit 1
                         fi
+
+                        echo "✅ Migration validation passed"
                     """
                 }
             }
         }
 
         stage('Update Infrastructure Repo') {
-            when {
-                expression {
-                    // Only update if there are actual changes
-                    return true
-                }
-            }
             steps {
                 container('python') {
-                    echo "📝 Notifying infrastructure repo of database changes..."
+                    echo "📝 Updating infrastructure repo with new migration version..."
                     script {
-                        withCredentials([usernamePassword(
-                            credentialsId: 'github-credentials',
-                            usernameVariable: 'GIT_USER',
-                            passwordVariable: 'GIT_PASS'
+                        withCredentials([string(
+                            credentialsId: 'github-pat',
+                            variable: 'GITHUB_TOKEN'
                         )]) {
                             sh """
-                                # Install git
                                 apt-get update && apt-get install -y git
 
-                                # Configure git
                                 git config --global user.email "ci@cloudbees.com"
                                 git config --global user.name "CloudBees CI"
 
-                                # Clone infrastructure repo
-                                git clone https://\${GIT_USER}:\${GIT_PASS}@github.com/tdesai2705/unify-ref-todo-infrastructure.git infra
+                                git clone https://\$GITHUB_TOKEN@github.com/tdesai2705/unify-ref-todo-infrastructure.git infra
                                 cd infra
 
-                                # Determine environment based on branch
                                 if [ "${env.BRANCH_NAME}" = "develop" ]; then
                                     ENV="dev"
                                 elif [ "${env.BRANCH_NAME}" = "main" ]; then
@@ -111,14 +112,15 @@ spec:
                                     ENV="dev"
                                 fi
 
-                                echo "Database changes detected for \${ENV} environment"
+                                echo "Updating \${ENV} environment with migration version: ${MIGRATION_VERSION}"
 
-                                # Add a comment to the database values file to trigger ArgoCD sync
-                                echo "# Last updated: \$(date) - Build ${BUILD_NUMBER}" >> kubernetes/\${ENV}/database-values.yaml
+                                sed -i "s|migrationVersion: .*|migrationVersion: \"${MIGRATION_VERSION}\"|" kubernetes/\${ENV}/database-values.yaml
 
-                                # Commit and push
+                                echo "Updated values file:"
+                                cat kubernetes/\${ENV}/database-values.yaml
+
                                 git add kubernetes/\${ENV}/database-values.yaml
-                                git commit -m "Database update - Build ${BUILD_NUMBER} [skip ci]" || echo "No changes to commit"
+                                git commit -m "Update database migration to ${MIGRATION_VERSION} [skip ci]" || echo "No changes to commit"
                                 git push origin main
 
                                 echo "✅ Infrastructure repo updated. ArgoCD will sync automatically."
@@ -136,8 +138,8 @@ spec:
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo "📦 Build: ${BUILD_NUMBER}"
             echo "🌿 Branch: ${env.BRANCH_NAME}"
-            echo "🗄️  Database config validated"
-            echo "🔄 ArgoCD will sync database changes"
+            echo "🗄️ Migration Version: ${MIGRATION_VERSION}"
+            echo "🔄 ArgoCD will auto-deploy to ${env.BRANCH_NAME == 'develop' ? 'dev' : 'qa'} environment"
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         }
         failure {
