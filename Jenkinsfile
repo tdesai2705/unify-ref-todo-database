@@ -114,12 +114,12 @@ spec:
 
                                 echo "Updating \${ENV} environment with migration version: ${MIGRATION_VERSION}"
 
-                                sed -i "s|migrationVersion: .*|migrationVersion: \"${MIGRATION_VERSION}\"|" kubernetes/\${ENV}/database-values.yaml
+                                sed -i "s|migrationVersion: .*|migrationVersion: \"${MIGRATION_VERSION}\"|" helm/todo-app/envs/\${ENV}/database-values.yaml
 
                                 echo "Updated values file:"
-                                cat kubernetes/\${ENV}/database-values.yaml
+                                cat helm/todo-app/envs/\${ENV}/database-values.yaml
 
-                                git add kubernetes/\${ENV}/database-values.yaml
+                                git add helm/todo-app/envs/\${ENV}/database-values.yaml
                                 git commit -m "Update database migration to ${MIGRATION_VERSION} [skip ci]" || echo "No changes to commit"
                                 git push origin main
 
